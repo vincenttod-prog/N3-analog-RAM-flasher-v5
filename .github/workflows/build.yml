@@ -99,7 +99,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Collect ADB & libusb DLLs
+      - name: Collect ADB, libusb & Zadig/WinUSB Tools
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
@@ -107,25 +107,32 @@ jobs:
           New-Item -ItemType Directory -Force -Path "bin" | Out-Null
 
           # 1. Vorinstallierte Android Platform-Tools vom Windows-Runner kopieren
-          $adbSource = "$env:ANDROID_HOME\platform-tools"
-          if (-not (Test-Path "$adbSource\adb.exe")) {
-            $adbSource = "C:\Android\android-sdk\platform-tools"
-          }
-          Copy-Item "$adbSource\adb.exe" -Destination "bin/"
-          Copy-Item "$adbSource\AdbWinApi.dll" -Destination "bin/"
-          Copy-Item "$adbSource\AdbWinUsbApi.dll" -Destination "bin/"
-
-          # 2. libusb-1.0.dll direkt aus dem installierten Python libusb-Paket kopieren
-          $libusbDll = python -c "import libusb, os; print(os.path.join(os.path.dirname(libusb.__file__), '_platform', '_windows', 'x64', 'libusb-1.0.dll'))"
-          if (Test-Path $libusbDll) {
-            Copy-Item $libusbDll -Destination "bin/"
+          $adbSearch = Get-ChildItem -Path "C:\" -Filter "adb.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($adbSearch) {
+            $adbDir = $adbSearch.DirectoryName
+            Copy-Item "$adbDir\adb.exe" -Destination "bin/" -Force
+            Copy-Item "$adbDir\AdbWinApi.dll" -Destination "bin/" -Force
+            Copy-Item "$adbDir\AdbWinUsbApi.dll" -Destination "bin/" -Force
           }
 
-          # 3. wdi-simple.exe (letztes Release von pbatard/libwdi)
-          gh release download --repo pbatard/libwdi --pattern "wdi-simple*.exe" --dir "bin"
-          $wdiFile = Get-ChildItem "bin/wdi-simple*.exe" | Select-Object -First 1
-          if ($wdiFile -and ($wdiFile.Name -ne "wdi-simple.exe")) {
-            Rename-Item $wdiFile.FullName -NewName "wdi-simple.exe"
+          # 2. libusb-1.0.dll direkt aus dem installierten Python libusb-Paket suchen & kopieren
+          $libusbSearch = Get-ChildItem -Path "$env:RUNNER_TOOL_CACHE" -Filter "libusb-1.0.dll" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "x64|win64|amd64" } | Select-Object -First 1
+          if (-not $libusbSearch) {
+            $libusbSearch = Get-ChildItem -Path "C:\hostedtoolcache" -Filter "libusb-1.0.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if ($libusbSearch) {
+            Copy-Item $libusbSearch.FullName -Destination "bin/libusb-1.0.dll" -Force
+          }
+
+          # 3. Zadig / libwdi Release-Asset (optional, bricht Build nicht ab falls nicht vorhanden)
+          try {
+            gh release download --repo pbatard/libwdi --pattern "*.exe" --dir "bin"
+            $wdiFile = Get-ChildItem "bin/*.exe" | Where-Object { $_.Name -ne "adb.exe" } | Select-Object -First 1
+            if ($wdiFile) {
+              Rename-Item $wdiFile.FullName -NewName "wdi-simple.exe" -Force
+            }
+          } catch {
+            Write-Host "Optionales wdi-Asset uebersprungen"
           }
 
           Get-ChildItem "bin/"
