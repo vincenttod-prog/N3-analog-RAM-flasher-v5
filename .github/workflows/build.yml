@@ -94,33 +94,41 @@ jobs:
           name: arm64-payload
           path: payload/
 
-      - name: Install ADB, libusb & libwdi
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Collect ADB & libusb DLLs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "bin" | Out-Null
 
-          choco install adb -y --no-progress
-          $adbDir = Split-Path (Get-Command adb.exe).Source
-          Copy-Item "$adbDir\adb.exe" -Destination "bin/"
-          Copy-Item "$adbDir\AdbWinApi.dll" -Destination "bin/"
-          Copy-Item "$adbDir\AdbWinUsbApi.dll" -Destination "bin/"
+          # 1. Vorinstallierte Android Platform-Tools vom Windows-Runner kopieren
+          $adbSource = "$env:ANDROID_HOME\platform-tools"
+          if (-not (Test-Path "$adbSource\adb.exe")) {
+            $adbSource = "C:\Android\android-sdk\platform-tools"
+          }
+          Copy-Item "$adbSource\adb.exe" -Destination "bin/"
+          Copy-Item "$adbSource\AdbWinApi.dll" -Destination "bin/"
+          Copy-Item "$adbSource\AdbWinUsbApi.dll" -Destination "bin/"
 
-          gh release download v1.0.27 --repo libusb/libusb --pattern "libusb-1.0.27.7z" --dir .
-          7z x libusb-1.0.27.7z -otemp_libusb -y | Out-Null
-          Copy-Item "temp_libusb/VS2022/MS64/dll/libusb-1.0.dll" -Destination "bin/"
+          # 2. libusb-1.0.dll direkt aus dem installierten Python libusb-Paket kopieren
+          $libusbDll = python -c "import libusb, os; print(os.path.join(os.path.dirname(libusb.__file__), '_platform', '_windows', 'x64', 'libusb-1.0.dll'))"
+          if (Test-Path $libusbDll) {
+            Copy-Item $libusbDll -Destination "bin/"
+          }
 
-          gh release download v1.5.1 --repo pbatard/libwdi --pattern "wdi-simple-x64.exe" --dir .
-          Move-Item "wdi-simple-x64.exe" -Destination "bin/wdi-simple.exe"
+          # 3. wdi-simple.exe (letztes Release von pbatard/libwdi)
+          gh release download --repo pbatard/libwdi --pattern "wdi-simple*.exe" --dir "bin"
+          $wdiFile = Get-ChildItem "bin/wdi-simple*.exe" | Select-Object -First 1
+          if ($wdiFile -and ($wdiFile.Name -ne "wdi-simple.exe")) {
+            Rename-Item $wdiFile.FullName -NewName "wdi-simple.exe"
+          }
 
-          Remove-Item -Recurse -Force "libusb-1.0.27.7z", "temp_libusb"
           Get-ChildItem "bin/"
-
-      - name: Install Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
 
       - name: Build N3_Analog_Studio.exe
         shell: pwsh
