@@ -24,10 +24,17 @@ jobs:
           ndk-version: r26d
           add-to-path: true
 
-      - name: Clone AnalG3N & OpenDJI
-        run: |
-          git clone --depth 1 https://github.com /tmp/AnalG3N
-          git clone --depth 1 https://github.com /tmp/OpenDJI
+      - name: Clone AnalG3N
+        uses: actions/checkout@v4
+        with:
+          repository: 0x796935/AnalG3N
+          path: vendor_analg3n
+
+      - name: Clone OpenDJI
+        uses: actions/checkout@v4
+        with:
+          repository: LAP87/OpenDJI
+          path: vendor_opendji
 
       - name: Build ARM64 Binaries
         env:
@@ -37,28 +44,28 @@ jobs:
           mkdir -p dist_payload/arm64
           mkdir -p dist_payload/root_scripts
 
-          cp -r /tmp/OpenDJI/scripts/* dist_payload/root_scripts/ 2>/dev/null || true
-          cp -r /tmp/AnalG3N/installer/* dist_payload/root_scripts/ 2>/dev/null || true
+          cp -r vendor_opendji/scripts/* dist_payload/root_scripts/ 2>/dev/null || true
+          cp -r vendor_analg3n/installer/* dist_payload/root_scripts/ 2>/dev/null || true
 
-          cd /tmp/AnalG3N
+          cd vendor_analg3n
           if [ -f "Makefile" ]; then
             make NDK="$NDK_ROOT" TARGET=zv300 || true
           fi
 
           CC="$TOOLCHAIN/aarch64-linux-android28-clang"
 
-          find /tmp/AnalG3N -name "*.so" -o -name "s2_sdr_daemon" -o -name "*.bin" | xargs -I {} cp {} $GITHUB_WORKSPACE/dist_payload/arm64/ 2>/dev/null || true
+          find . -name "*.so" -o -name "s2_sdr_daemon" -o -name "*.bin" | xargs -I {} cp {} $GITHUB_WORKSPACE/dist_payload/arm64/ 2>/dev/null || true
 
-          if [ ! -f "$GITHUB_WORKSPACE/dist_payload/arm64/libodji_loader.so" ] && [ -d "/tmp/AnalG3N/mods" ]; then
-            for src in /tmp/AnalG3N/mods/*.c; do
+          if [ ! -f "$GITHUB_WORKSPACE/dist_payload/arm64/libodji_loader.so" ] && [ -d "mods" ]; then
+            for src in mods/*.c; do
               [ -e "$src" ] || continue
               base=$(basename "$src" .c)
               $CC -O2 -fPIC -shared "$src" -o "$GITHUB_WORKSPACE/dist_payload/arm64/lib${base}.so" -llog -ldl || true
             done
           fi
 
-          if [ ! -f "$GITHUB_WORKSPACE/dist_payload/arm64/s2_sdr_daemon" ] && [ -d "/tmp/AnalG3N/sdr" ]; then
-            $CC -O2 /tmp/AnalG3N/sdr/*.c -o "$GITHUB_WORKSPACE/dist_payload/arm64/s2_sdr_daemon" -lm -lpthread -llog 2>/dev/null || true
+          if [ ! -f "$GITHUB_WORKSPACE/dist_payload/arm64/s2_sdr_daemon" ] && [ -d "sdr" ]; then
+            $CC -O2 sdr/*.c -o "$GITHUB_WORKSPACE/dist_payload/arm64/s2_sdr_daemon" -lm -lpthread -llog 2>/dev/null || true
           fi
 
       - name: Upload ARM64 Payload
@@ -87,24 +94,28 @@ jobs:
           name: arm64-payload
           path: payload/
 
-      - name: Download ADB, libusb & libwdi
+      - name: Install ADB, libusb & libwdi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "bin" | Out-Null
 
-          Invoke-WebRequest -Uri "https://google.com" -OutFile "platform-tools.zip"
-          Expand-Archive -Path "platform-tools.zip" -DestinationPath "temp_pt" -Force
-          Copy-Item "temp_pt/platform-tools/adb.exe" -Destination "bin/"
-          Copy-Item "temp_pt/platform-tools/AdbWinApi.dll" -Destination "bin/"
-          Copy-Item "temp_pt/platform-tools/AdbWinUsbApi.dll" -Destination "bin/"
+          choco install adb -y --no-progress
+          $adbDir = Split-Path (Get-Command adb.exe).Source
+          Copy-Item "$adbDir\adb.exe" -Destination "bin/"
+          Copy-Item "$adbDir\AdbWinApi.dll" -Destination "bin/"
+          Copy-Item "$adbDir\AdbWinUsbApi.dll" -Destination "bin/"
 
-          Invoke-WebRequest -Uri "https://github.com" -OutFile "libusb.7z"
-          7z x libusb.7z -otemp_libusb -y | Out-Null
+          gh release download v1.0.27 --repo libusb/libusb --pattern "libusb-1.0.27.7z" --dir .
+          7z x libusb-1.0.27.7z -otemp_libusb -y | Out-Null
           Copy-Item "temp_libusb/VS2022/MS64/dll/libusb-1.0.dll" -Destination "bin/"
 
-          Invoke-WebRequest -Uri "https://github.com" -OutFile "bin/wdi-simple.exe"
+          gh release download v1.5.1 --repo pbatard/libwdi --pattern "wdi-simple-x64.exe" --dir .
+          Move-Item "wdi-simple-x64.exe" -Destination "bin/wdi-simple.exe"
 
-          Remove-Item -Recurse -Force "platform-tools.zip", "temp_pt", "libusb.7z", "temp_libusb"
+          Remove-Item -Recurse -Force "libusb-1.0.27.7z", "temp_libusb"
+          Get-ChildItem "bin/"
 
       - name: Install Dependencies
         run: |
