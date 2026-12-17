@@ -1,0 +1,6 @@
+pyinstaller
+pyusb
+libusb1
+customtkinter
+pillow
+psutil
